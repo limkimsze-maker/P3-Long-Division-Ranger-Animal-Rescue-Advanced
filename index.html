@@ -2936,7 +2936,7 @@ let allMissions = [], currentWorldIndex = 0, score = 0, health = 3, activeMissio
 let scene, camera, renderer, clock, yaw = 0, pitch = -0.08, keys = {}, animals = [], raycaster = new THREE.Raycaster(), particles = [], mouseLocked = false, playerHeight = 1.7;
 let worldRoot = null;
 let worldBounds = {x:38, zMin:-40, zMax:12};
-let aimNdc = new THREE.Vector2(0, 0); // follows the visible crossfire/crosshair on the screen
+let aimNdc = new THREE.Vector2(0, 0); // crossfire/raycast stays fixed at the centre of the screen
 let lookDrag = {active:false, x:0, y:0};
 let audioCtx = null;
 
@@ -3203,41 +3203,32 @@ function getMissionNumberInWorld(mission){
 
 
 function updateCrosshairFromFinger(clientX, clientY){
-  // Desktop mouse aiming: the visible crossfire follows the mouse.
-  // Raycasting uses this same screen position, so pupils can aim anywhere on screen.
-  const game = document.getElementById("game");
-  const rect = game ? game.getBoundingClientRect() : {left:0, top:0, width:window.innerWidth, height:window.innerHeight, right:window.innerWidth, bottom:window.innerHeight};
-  const w = Math.max(1, rect.width || window.innerWidth || 1);
-  const h = Math.max(1, rect.height || window.innerHeight || 1);
-  const x = Math.max(rect.left, Math.min(rect.left + w, Number(clientX) || (rect.left + w/2)));
-  const y = Math.max(rect.top, Math.min(rect.top + h, Number(clientY) || (rect.top + h/2)));
-
-  aimNdc.set(((x - rect.left) / w) * 2 - 1, -(((y - rect.top) / h) * 2 - 1));
-
+  // Crossfire is intentionally fixed at the centre of the screen.
+  // Mouse/touch dragging now moves the camera view instead of moving the crossfire.
+  aimNdc.set(0, 0);
   const dot = document.getElementById("centerDot");
   if(dot){
-    dot.style.left = x + "px";
-    dot.style.top = y + "px";
+    dot.style.left = "50%";
+    dot.style.top = "50%";
   }
 }
 
 function getCrosshairScreenPoint(){
   const game = document.getElementById("game");
   const rect = game ? game.getBoundingClientRect() : {left:0, top:0, width:window.innerWidth, height:window.innerHeight};
-  const dot = document.getElementById("centerDot");
-  if(dot){
-    const dr = dot.getBoundingClientRect();
-    const x = dr.left + dr.width / 2;
-    const y = dr.top + dr.height / 2;
-    if(Number.isFinite(x) && Number.isFinite(y)) return new THREE.Vector2(x, y);
-  }
-  return new THREE.Vector2(rect.left + (rect.width || window.innerWidth) / 2, rect.top + (rect.height || window.innerHeight) / 2);
+  return new THREE.Vector2(
+    rect.left + (rect.width || window.innerWidth) / 2,
+    rect.top + (rect.height || window.innerHeight) / 2
+  );
 }
 
 function resetCrosshairToCentre(){
-  const game = document.getElementById("game");
-  const rect = game ? game.getBoundingClientRect() : {left:0, top:0, width:window.innerWidth, height:window.innerHeight};
-  updateCrosshairFromFinger(rect.left + (rect.width || window.innerWidth) / 2, rect.top + (rect.height || window.innerHeight) / 2);
+  aimNdc.set(0, 0);
+  const dot = document.getElementById("centerDot");
+  if(dot){
+    dot.style.left = "50%";
+    dot.style.top = "50%";
+  }
 }
 
 
@@ -3472,25 +3463,22 @@ function init3D(){
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", e=>keys[e.code]=false);
 
-  renderer.domElement.addEventListener("click", (e)=>{
-    // Desktop: click places the crossfire. The RESCUE button still casts the web.
+  renderer.domElement.addEventListener("click", ()=>{
+    // Click only wakes/calibrates the canvas. It does not move the crossfire or shoot.
     if(document.getElementById("missionPanel").style.display === "flex") return;
     wakeFoldableControls();
-    if(e && !isTouchLikeDevice()) updateCrosshairFromFinger(e.clientX, e.clientY);
-  });
-  renderer.domElement.addEventListener("mousemove", e=>{
-    if(isTouchLikeDevice()) return;
-    if(isOverlayOpen()) return;
-    updateCrosshairFromFinger(e.clientX, e.clientY);
+    resetCrosshairToCentre();
   });
   document.addEventListener("pointerlockchange", ()=>{
     mouseLocked = document.pointerLockElement === renderer.domElement;
   });
   document.addEventListener("mousemove", e=>{
-    // Safety fallback if a browser somehow enters pointer lock: move the crossfire, not the camera.
+    // Safety fallback if a browser somehow enters pointer lock: move the camera view.
     if(!mouseLocked) return;
-    const p = getCrosshairScreenPoint();
-    updateCrosshairFromFinger(p.x + e.movementX, p.y + e.movementY);
+    yaw -= e.movementX * 0.0022;
+    pitch += e.movementY * 0.0030;
+    pitch = Math.max(-1.45, Math.min(1.35, pitch));
+    resetCrosshairToCentre();
   });
 
   animate();
@@ -4758,8 +4746,9 @@ lookZone.addEventListener("pointermove", e=>{
   lookZone.addEventListener(type, ()=>{ lookDrag.active = false; });
 });
 
-// Touch-drag anywhere on the 3D game area to move the view.
-// On desktop, the mouse moves the crossfire. Only the RESCUE button casts the web.
+// Drag anywhere on the 3D game area to move the view.
+// On desktop: hold the LEFT mouse button and move the mouse to turn the screen.
+// The crossfire stays fixed at the centre. Only the RESCUE button casts the web.
 // Uses BOTH pointer and touch fallback for Samsung Fold / iOS / Android.
 const gameArea = document.getElementById("game");
 let gameLookDrag = {active:false, x:0, y:0, pointerId:null};
@@ -4790,6 +4779,7 @@ function dragSensitivity(){
 function beginAimDrag(clientX, clientY, pointerId=null){
   if(isOverlayOpen()) return;
   wakeFoldableControls();
+  resetCrosshairToCentre();
   gameLookDrag.active = true;
   gameLookDrag.x = clientX;
   gameLookDrag.y = clientY;
@@ -4821,7 +4811,7 @@ function attachAimHandlers(target){
   target.style.touchAction = "none";
 
   target.addEventListener("contextmenu", e=>{
-    // Keep right-drag available for looking around without opening the browser menu.
+    // Prevent the browser menu during right-drag/accidental right-click.
     if(!isOverlayOpen()) e.preventDefault();
   }, {passive:false});
 
@@ -4830,10 +4820,11 @@ function attachAimHandlers(target){
     if(isOverlayOpen()) return;
 
     if(e.pointerType === "mouse"){
-      updateCrosshairFromFinger(e.clientX, e.clientY);
-      // Left mouse aims only. Right mouse drag keeps the old look-around control.
-      if(e.button === 2){
+      // LEFT mouse button now controls the screen movement while held down.
+      // Right mouse button is also allowed as a fallback.
+      if(e.button === 0 || e.button === 2){
         e.preventDefault();
+        resetCrosshairToCentre();
         beginAimDrag(e.clientX, e.clientY, e.pointerId);
         try{ target.setPointerCapture?.(e.pointerId); }catch(err){}
       }
@@ -4841,6 +4832,7 @@ function attachAimHandlers(target){
     }
 
     e.preventDefault();
+    resetCrosshairToCentre();
     beginAimDrag(e.clientX, e.clientY, e.pointerId);
     try{ target.setPointerCapture?.(e.pointerId); }catch(err){}
   }, {passive:false});
@@ -4850,8 +4842,7 @@ function attachAimHandlers(target){
       if(gameLookDrag.active && (gameLookDrag.pointerId === null || gameLookDrag.pointerId === e.pointerId)){
         e.preventDefault();
         moveAimDrag(e.clientX, e.clientY);
-      }else if(!isOverlayOpen() && !shouldIgnoreAimTarget(e.target)){
-        updateCrosshairFromFinger(e.clientX, e.clientY);
+        resetCrosshairToCentre();
       }
       return;
     }
@@ -4860,6 +4851,7 @@ function attachAimHandlers(target){
     if(gameLookDrag.pointerId !== null && e.pointerId !== gameLookDrag.pointerId) return;
     e.preventDefault();
     moveAimDrag(e.clientX, e.clientY);
+    resetCrosshairToCentre();
   }, {passive:false});
 
   ["pointerup","pointercancel","pointerleave"].forEach(type=>{
